@@ -1,19 +1,19 @@
 services:
-  vllm:
-    image: vllm/vllm-openai:latest
-    hostname: vllm
-    container_name: vllm
-    command: 
-      - ${VLLM_MODEL}
+  ollama:
+    image: ollama/ollama
+    hostname: ollama
+    ports:
+      - "11434:11434"
     environment:
-      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
+      - OLLAMA_DEBUG=1 # 2 is more verbose
+      - OLLAMA_FLASH_ATTENTION=true # Enables Context Quantization
+      - OLLAMA_KV_CACHE_TYPE=f16
     volumes:
-      - ${VLLM_CACHE_DIR}:/root/.cache/huggingface
+      - ${Ollama_Folder}:/root/.ollama
     security_opt:
       - "label=type:nvidia_container_t"
     devices:
       - nvidia.com/gpu=all # If there are multiple GPUs and the wrong one runs, then disable one on the host.
-    ipc: host # allow the container to access the host's shared memory
     restart: unless-stopped
 
   openwebui:
@@ -23,12 +23,24 @@ services:
     ports:
       - "${Openwebui_Port}:8080"
     environment:
-      - OPENAI_API_BASE_URL=http://vllm:8000/v1
+      - OLLAMA_BASE_URL=http://ollama:11434
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:
       - open-webui:/app/backend/data
     restart: unless-stopped
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    hostname: ngrok
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
+    command:
+      - "http"
+      - "ollama:11434"
+    restart: unless-stopped
+    depends_on:
+      - ollama
 
 volumes:
   open-webui:

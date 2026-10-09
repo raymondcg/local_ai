@@ -6,12 +6,8 @@
 * Target Product / Container: Currently running as docker containers.
 
 ## TODO
-* [x] Instructions on downloading models in Ollama
+* [ ] Secure NGROK
 * [ ] Make sure that Ollama uses the right GPU - Seems to be using the CPU right now
-* [ ] Run Comfyui in Podman -- (Docker Hub Example)[https://hub.docker.com/r/yanwk/comfyui-boot]
-* [ ] Setup Visual Studio Code
-* [ ] Claude Code
-* [ ] Chat GPT
 
 ## Run via Podman
 
@@ -27,18 +23,13 @@ podman machine ssh
 
 * If successful, ```nvidia-ctk cdi list``` will show all the devices.
 
-* Create/Update .env configuration file in root of this project
+* Create/Update .env configuration file in root of this project use .env.example as the starting point.
 
 ```
-ComfyUI_Folder=
-ComfyUI_Models=
-ComfyUI_Port=8000
 Ollama_Folder=
 Openwebui_Port=3000
-VLLM_MODEL=facebook/opt-125m # Replace 'facebook/opt-125m' with your desired model
+NGROK_AUTHTOKEN=
 ```
-
-* Create folder structure on host for volumes mapped to Comfyui.
 
 * Run Compose
 ```bash
@@ -56,7 +47,7 @@ podman compose down # --volumes
 ```bash
 nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml && \
 nvidia-ctk cdi list
-~~~
+```
 
 ### Get Models
 
@@ -72,17 +63,25 @@ nvidia-ctk cdi list
 * Download Models Via OpenWebUI ```Admin Panel > Settings > Models > Manage```
 * Download models via command line ```ollama pull llama3.2:latest```
 
+## Cursor configuration
+
+* Setup Ngrok endpoint first pointing at the local machine.
+* Setup Cursor (Settings > Models)
+	* Add the model you have configured in Ollama qwen3.8:27b
+	* Disable all other Models
+	* Expand API Keys - OpenAI API Key
+		* Set API Key to ```Ollama```
+		* toggle Use Open AI API Key
+		* Override Base URL
+		* Use end point from ngrok and add ```/v1``` to the end aka https://example.com/v1
+	* Untoggle all other Models
+
 ## OpenWeb UI
 
 * Access OpenWebUI
 ```bash
 localhost:3000
 ```
-
-## ComfyUI
-
-## Integrate with Visual Studio Code
-
 
 ## Ollama configuration
 

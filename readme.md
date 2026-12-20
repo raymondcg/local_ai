@@ -32,7 +32,7 @@ Self-contained, zero-install Windows x64 setup. Only the thin launcher scripts a
 
 **Downloaded / generated (gitignored):** `.tools/`, `.runtime/`, `.cache/`, `models/`, `local.env`, `.env`.
 
-Copy `.env.example` → `.env` and set secrets (`HF_TOKEN`, `BASALT_API_KEY`, `NGROK_AUTHTOKEN`, …). Optional per-machine overrides (e.g. `BASALT_PROFILE`) can go in gitignored `local.env`.
+Copy `.env.example` → `.env` and set secrets: `HF_TOKEN` (Hugging Face), `NGROK_AUTHTOKEN` (ngrok dashboard), and `BASALT_API_KEY` (a shared secret **you invent** — see below). Optional per-machine overrides (e.g. `BASALT_PROFILE`) can go in gitignored `local.env`.
 
 **To uninstall Windows runtime:** delete this folder (and optionally `%USERPROFILE%\.cache\basalt`). Nothing is added to `PATH`, the registry, or Program Files.
 
@@ -50,10 +50,10 @@ You do **not** need Python, `uv`, Docker, or the NVIDIA CUDA Toolkit on Windows 
 ```powershell
 cd D:\workspace\local_ai
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # once, if scripts are blocked
-.\start.ps1 setup
-.\start.ps1 doctor
-.\start.ps1 profiles
-.\start.ps1 download
+.\start.ps1 setup      # download Basalt binary, .venv, and cuBLAS DLLs
+.\start.ps1 doctor     # check GPU/driver/runtime health
+.\start.ps1 profiles   # list profiles and which model packs are installed
+.\start.ps1 download   # download the model pack for the auto-selected profile
 ```
 
 Or download a pack explicitly:
@@ -66,43 +66,62 @@ Or download a pack explicitly:
 Preview VRAM/RAM placement, then start locally:
 
 ```powershell
-.\start.ps1 serve --plan
-.\start.ps1 serve
+.\start.ps1 serve --plan   # print VRAM/RAM placement and exit (no load)
+.\start.ps1 serve          # start the local API (127.0.0.1)
 ```
 
 Wait until the console prints `loaded`. Press `Ctrl+C` to stop.
+
+### `BASALT_API_KEY` (shared secret)
+
+`BASALT_API_KEY` is **not** a key from Basalt, Hugging Face, or ngrok. It is a password **you invent** so Open WebUI and Cursor can authenticate to your Basalt server.
+
+1. **Create one** — any long random string, e.g. in PowerShell:
+   ```powershell
+   [guid]::NewGuid().ToString('N')
+   ```
+2. **Store it** in the repo-root `.env` (from `.env.example`):
+   ```env
+   BASALT_API_KEY=<your-secret>
+   ```
+   The Pi compose stack reads this as Open WebUI’s `OPENAI_API_KEY`.
+3. **Pass the same value** when serving on the LAN (Windows does not auto-inject it; Basalt forbids putting `api-key` in JSON configs):
+   ```powershell
+   .\start.ps1 serve -- --host 0.0.0.0 --api-key <your-secret>
+   ```
+4. **Reuse it** in Cursor → Settings → Models → OpenAI API Key.
+
+Use one shared value everywhere (Windows `--api-key`, Pi `.env`, Cursor).
 
 ### Serve for the Raspberry Pi (LAN)
 
 Profiles keep `"host": "127.0.0.1"` for local-only use. When Open WebUI / ngrok on the Pi must reach this machine:
 
 ```powershell
-.\start.ps1 serve -- --host 0.0.0.0 --api-key <same-as-BASALT_API_KEY>
+.\start.ps1 serve -- --host 0.0.0.0 --api-key <your-BASALT_API_KEY>   # LAN listen + require API key
 ```
 
 - Allow TCP **8080** from the Pi in Windows Firewall.
-- Use the same secret in the Pi `.env` as `BASALT_API_KEY`.
-- Never expose `0.0.0.0` without `--api-key` (Basalt forbids putting `api-key` inside JSON configs).
+- `BASALT_API_KEY` in the Pi `.env` must match the `--api-key` above.
+- Never expose `0.0.0.0` without `--api-key`.
 
 ### Daily Basalt commands
 
 ```powershell
-.\start.ps1 serve
-.\start.ps1 serve --profile desktop-1m
-.\start.ps1 serve --profile desktop-multiagent
-.\start.ps1 serve --profile laptop-nvfp4
-.\start.ps1 serve --no-download
-.\start.ps1 serve --profile desktop-1m --plan
-.\start.ps1 serve -- --port 8090
-.\start.ps1 profiles
-.\start.ps1 doctor
-.\start.ps1 setup
-.\start.ps1 setup --force
-.\start.ps1 upgrade --latest
-.\start.ps1 upgrade --basalt-version v0.9.1
-.\start.ps1 clean
-.\start.ps1 clean --runtime
-.\start.ps1 clean --include-models
+.\start.ps1 serve                                         # start with auto profile (or BASALT_PROFILE)
+.\start.ps1 serve --profile <selected profile from below> # start a specific profile
+.\start.ps1 serve --no-download                           # fail if model missing (no auto-download)
+.\start.ps1 serve --profile <selected profile from below> --plan  # VRAM/RAM plan only
+.\start.ps1 serve -- --port 8090                          # override listen port
+.\start.ps1 profiles                                      # list profiles / pack status
+.\start.ps1 doctor                                        # host + basalt doctor
+.\start.ps1 setup                                         # install/repair runtime if missing
+.\start.ps1 setup --force                                 # reinstall Basalt + cuBLAS
+.\start.ps1 upgrade --latest                              # upgrade to newest Basalt release
+.\start.ps1 upgrade --basalt-version v0.9.1               # install a pinned Basalt tag
+.\start.ps1 clean                                         # delete .cache/
+.\start.ps1 clean --runtime                               # delete .cache/ + .runtime/
+.\start.ps1 clean --include-models                        # also delete models/
 ```
 
 ### Profiles
@@ -174,9 +193,11 @@ Edit values:
 Openwebui_Port=3000
 NGROK_AUTHTOKEN=<your ngrok authtoken>
 BASALT_URL=http://192.168.1.50:8080
-BASALT_API_KEY=<same secret used with --api-key on Windows>
+BASALT_API_KEY=<shared secret you invent; must match Windows --api-key>
 HF_TOKEN=<huggingface token for Windows model downloads>
 ```
+
+`BASALT_API_KEY` is the shared secret from the section above — invent it once, put it here, and pass the same string as Basalt `--api-key` on Windows.
 
 `HF_TOKEN` is used by `.\start.ps1 download` on Windows (`run.py` loads `.env`). The Pi compose stack ignores it.
 

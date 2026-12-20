@@ -1,29 +1,17 @@
 services:
-  ollama:
-    image: ollama/ollama
-    hostname: ollama
-    ports:
-      - "11434:11434"
-    environment:
-      - OLLAMA_DEBUG=1 # 2 is more verbose
-      - OLLAMA_FLASH_ATTENTION=true # Enables Context Quantization
-      - OLLAMA_KV_CACHE_TYPE=f16
-    volumes:
-      - ${Ollama_Folder}:/root/.ollama
-    security_opt:
-      - "label=type:nvidia_container_t"
-    devices:
-      - nvidia.com/gpu=all # If there are multiple GPUs and the wrong one runs, then disable one on the host.
-    restart: unless-stopped
-
   openwebui:
-    image: ghcr.io/open-webui/open-webui:cuda
+    image: ghcr.io/open-webui/open-webui:main
     hostname: open-webui
     container_name: open-webui
     ports:
-      - "${Openwebui_Port}:8080"
+      - "${Openwebui_Port:-3000}:8080"
     environment:
-      - OLLAMA_BASE_URL=http://ollama:11434
+      - OPENAI_API_BASE_URL=${BASALT_URL}/v1
+      - OPENAI_API_KEY=${BASALT_API_KEY}
+      - ENABLE_OPENAI_API=true
+      - ENABLE_OLLAMA_API=false
+      # Re-read BASALT_URL / API key from env on every start (needed when switching laptop ↔ desktop).
+      - ENABLE_PERSISTENT_CONFIG=false
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:
@@ -37,10 +25,8 @@ services:
       - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
     command:
       - "http"
-      - "ollama:11434"
+      - "${BASALT_URL}"
     restart: unless-stopped
-    depends_on:
-      - ollama
 
 volumes:
   open-webui:

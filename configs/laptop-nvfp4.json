@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "../models/Qwen4-35B-A3B-NVFP4.basalt",
+      "alias": "qwen4",
+      "max-context": 131072,
+      "kv": "nvfp4",
+      "kv-resident": 20480,
+      "ple-io": "direct",
+      "max-running": 1,
+      "vram-reserve-mib": 1024,
+      "vision": "dynamic"
+    }
+  ],
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080
+  }
+}

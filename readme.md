@@ -1,94 +1,263 @@
-# Local AI Runner #
-* Author: Raymond Gillett
-* Level: Basic
-* Technologies: 
-* Summary: This project is used to 
-* Target Product / Container: Currently running as docker containers.
+# local_ai (Basalt + Open WebUI + ngrok)
 
-## TODO
-* [ ] Secure NGROK
-* [ ] Make sure that Ollama uses the right GPU - Seems to be using the CPU right now
+Run **Qwen4-35B-A3B** on a Windows laptop or desktop with native **[Basalt](https://github.com/jesdga95/basalt)**, and expose it to **Cursor** and a browser UI via a **Raspberry Pi** that hosts Open WebUI + ngrok.
 
-## Run via Podman
+```
+Cursor ──HTTPS──► ngrok (Pi) ──LAN──► Basalt :8080 (laptop or desktop)
+Browser ─────────► Open WebUI (Pi) ──LAN──► Basalt :8080
+```
 
-* Enable nvidia container toolkit in Podman Machinee
+Switch which Windows machine is active by changing `BASALT_URL` in the Pi `.env`.
+
+---
+
+## Architecture
+
+| Role | Where | How |
+| --- | --- | --- |
+| Inference (Qwen / Basalt) | Laptop or desktop (Windows + NVIDIA) | `.\start.ps1` |
+| Open WebUI + ngrok | Raspberry Pi (Docker) | `./start.sh` |
+
+Profiles bind to `127.0.0.1` by default for local-only use; for the Pi you must serve on `0.0.0.0` with an `--api-key`.
+
+---
+
+## Part 1 — Windows: Basalt + Qwen4-35B-A3B
+
+Self-contained, zero-install Windows x64 setup. Only the thin launcher scripts and JSON configs are tracked in git. Everything else—portable `uv.exe`, PSF-signed portable Python 3.12, the Basalt release binary and its `.venv`, CUDA 13 cuBLAS DLLs, Hugging Face caches, and `.basalt` model files—is downloaded locally inside this folder and gitignored.
+
+### Tracked vs downloaded
+
+**Tracked:** `.gitignore`, `versions.json`, `start.ps1`, `run.py`, `configs/*.json`, `docker-compose.yml`, `start.sh`, `.env.example`, this README.
+
+**Downloaded / generated (gitignored):** `.tools/`, `.runtime/`, `.cache/`, `models/`, `local.env`, `.env`.
+
+Copy `.env.example` → `.env` and set secrets (`HF_TOKEN`, `BASALT_API_KEY`, `NGROK_AUTHTOKEN`, …). Optional per-machine overrides (e.g. `BASALT_PROFILE`) can go in gitignored `local.env`.
+
+**To uninstall Windows runtime:** delete this folder (and optionally `%USERPROFILE%\.cache\basalt`). Nothing is added to `PATH`, the registry, or Program Files.
+
+### Prerequisites (Windows)
+
+- **OS:** Windows 10 1903+ or Windows 11 (x64)
+- **GPU:** NVIDIA Blackwell (RTX 50-series, compute capability `sm_120`)
+- **NVIDIA Driver:** R580 or newer (`nvidia-smi`)
+- **Disk space:** ~40 GB free for one model pack + runtime/cache, or ~70 GB if keeping both `nvfp4` and `stq-16gb`
+
+You do **not** need Python, `uv`, Docker, or the NVIDIA CUDA Toolkit on Windows for Basalt.
+
+### First-time setup (laptop or desktop)
+
+```powershell
+cd D:\workspace\local_ai
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # once, if scripts are blocked
+.\start.ps1 setup
+.\start.ps1 doctor
+.\start.ps1 profiles
+.\start.ps1 download
+```
+
+Or download a pack explicitly:
+
+```powershell
+.\start.ps1 download --pack nvfp4      # desktop / shared (~34.4 GB)
+.\start.ps1 download --pack stq-16gb   # laptop 16 GB (~26.6 GB)
+```
+
+Preview VRAM/RAM placement, then start locally:
+
+```powershell
+.\start.ps1 serve --plan
+.\start.ps1 serve
+```
+
+Wait until the console prints `loaded`. Press `Ctrl+C` to stop.
+
+### Serve for the Raspberry Pi (LAN)
+
+Profiles keep `"host": "127.0.0.1"` for local-only use. When Open WebUI / ngrok on the Pi must reach this machine:
+
+```powershell
+.\start.ps1 serve -- --host 0.0.0.0 --api-key <same-as-BASALT_API_KEY>
+```
+
+- Allow TCP **8080** from the Pi in Windows Firewall.
+- Use the same secret in the Pi `.env` as `BASALT_API_KEY`.
+- Never expose `0.0.0.0` without `--api-key` (Basalt forbids putting `api-key` inside JSON configs).
+
+### Daily Basalt commands
+
+```powershell
+.\start.ps1 serve
+.\start.ps1 serve --profile desktop-1m
+.\start.ps1 serve --profile desktop-multiagent
+.\start.ps1 serve --profile laptop-nvfp4
+.\start.ps1 serve --no-download
+.\start.ps1 serve --profile desktop-1m --plan
+.\start.ps1 serve -- --port 8090
+.\start.ps1 profiles
+.\start.ps1 doctor
+.\start.ps1 setup
+.\start.ps1 setup --force
+.\start.ps1 upgrade --latest
+.\start.ps1 upgrade --basalt-version v0.9.1
+.\start.ps1 clean
+.\start.ps1 clean --runtime
+.\start.ps1 clean --include-models
+```
+
+### Profiles
+
+All profiles expose model alias `qwen4` and `vision: "dynamic"`.
+
+| Profile | Target hardware | Model pack | Context | KV cache | `kv-resident` | `ple-io` | Slots |
+| --- | --- | --- | ---: | --- | ---: | --- | ---: |
+| `desktop` | RTX 5090 (32 GB) / 96 GB+ RAM | `nvfp4` (34.4 GB) | 262,144 (256K) | `int8` | full VRAM | `ram` | 1 |
+| `desktop-1m` | RTX 5090 (32 GB) / 96 GB+ RAM | `nvfp4` (34.4 GB) | 1,048,576 (1M) | `nvfp4` | full VRAM | `ram` | 1 |
+| `desktop-multiagent` | RTX 5090 (32 GB) / 96 GB+ RAM | `nvfp4` (34.4 GB) | 262,144 (256K) | `int8` | pooled VRAM | `ram` | 4 |
+| `laptop` | RTX 5080 Laptop (16 GB) / 32 GB RAM | `stq-16gb` (26.6 GB) | 131,072 (128K) | `nvfp4` | 32,768 | `direct` | 1 |
+| `laptop-nvfp4` | RTX 5080 Laptop (16 GB) / 32 GB RAM | `nvfp4` (34.4 GB) | 131,072 (128K) | `nvfp4` | 20,480 | `direct` | 1 |
+
+Profile selection (highest priority first):
+
+1. `--profile <name>`
+2. `BASALT_PROFILE` env or gitignored `local.env`
+3. Auto via `nvidia-smi`: `>= 24 GiB` → `desktop`, else `laptop`
+
+### Verify Basalt locally
+
+```powershell
+Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8080/health'
+```
+
+OpenAI-compatible chat (localhost; use a placeholder key if no `--api-key`):
+
+```powershell
+$body = @{
+    model    = 'qwen4'
+    messages = @(@{ role = 'user'; content = 'Reply with exactly: Basalt is ready.' })
+    max_tokens = 32
+} | ConvertTo-Json -Depth 4
+
+Invoke-RestMethod -Method Post `
+    -Uri 'http://127.0.0.1:8080/v1/chat/completions' `
+    -ContentType 'application/json' `
+    -Body $body | ConvertTo-Json -Depth 6
+```
+
+### Copying models between desktop and laptop
+
+Copy the `.basalt` file into `models\` on the other machine:
+
+- Desktop: `Qwen4-35B-A3B-NVFP4.basalt` (`nvfp4`)
+- One shared file for both: use `nvfp4` on the laptop with `--profile laptop-nvfp4`
+- Confirm with `.\start.ps1 profiles` or `.\start.ps1 download --pack nvfp4 --verify`
+
+---
+
+## Part 2 — Raspberry Pi: Open WebUI + ngrok
+
+### Prerequisites (Pi)
+
+- Docker with Compose plugin (`docker compose`) or `docker-compose`
+- This repo cloned (or synced) onto the Pi
+- Network path from the Pi to the Windows machine on TCP 8080
+
+### Configure `.env`
+
 ```bash
-podman machine ssh
-# curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | \
-   sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo
-# sudo yum install -y nvidia-container-toolkit
-# sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
-# nvidia-ctk cdi list
+cp .env.example .env
 ```
 
-* If successful, ```nvidia-ctk cdi list``` will show all the devices.
+Edit values:
 
-* Create/Update .env configuration file in root of this project use .env.example as the starting point.
-
-```
-Ollama_Folder=
+```env
 Openwebui_Port=3000
-NGROK_AUTHTOKEN=
+NGROK_AUTHTOKEN=<your ngrok authtoken>
+BASALT_URL=http://192.168.1.50:8080
+BASALT_API_KEY=<same secret used with --api-key on Windows>
+HF_TOKEN=<huggingface token for Windows model downloads>
 ```
 
-* Run Compose
+`HF_TOKEN` is used by `.\start.ps1 download` on Windows (`run.py` loads `.env`). The Pi compose stack ignores it.
+
+`BASALT_URL` is the Windows host currently running Basalt (laptop **or** desktop). Change this one value to switch backends; then restart:
+
 ```bash
-podman compose up -d
+./start.sh restart
 ```
 
-* Shut down Containers
+Open WebUI is configured with `ENABLE_PERSISTENT_CONFIG=false` so a new `BASALT_URL` / `BASALT_API_KEY` is picked up on container restart.
+
+### Start / stop
+
 ```bash
-podman compose down # --volumes
+chmod +x start.sh
+./start.sh up        # default if you omit the command
+./start.sh status
+./start.sh logs
+./start.sh logs ngrok
+./start.sh down
 ```
 
-### Common Error
+- **Open WebUI:** `http://<pi-ip>:3000` (or `localhost:3000` on the Pi)
+- **ngrok:** tunnels `BASALT_URL` so Cursor can reach Qwen from outside the LAN. Find the public HTTPS URL in the [ngrok dashboard](https://dashboard.ngrok.com/) or `./start.sh logs ngrok`.
 
-* Occasionally you get errors and have to regenerate the CDI in ```podman machine ssh```
-```bash
-nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml && \
-nvidia-ctk cdi list
-```
+### Security baseline
 
-### Get Models
+- Keep `NGROK_AUTHTOKEN` and `BASALT_API_KEY` only in gitignored `.env`.
+- Always pair LAN/ngrok exposure with Basalt `--api-key`.
+- Prefer a reserved ngrok domain and/or ngrok edge auth if you need tighter public access.
 
-* Identify Models you want to get from (Hugging Face)[https://huggingface.co]
-	* facebook/opt-125m
-	* Qwen/Qwen3-0.6B
-	* Qwen/Qwen3.6-27B
-	* Qwen/Qwen3-Coder-Next-FP8
-	* Qwen/Qwen3-Coder-30B-A3B-Instruct
-	* mistralai/Mistral-7B-v0.1
-	* meta-llama/Llama-4-Scout-17B-16E
-	* meta-llama/Llama-3.2-1B-Instruct
-* Download Models Via OpenWebUI ```Admin Panel > Settings > Models > Manage```
-* Download models via command line ```ollama pull llama3.2:latest```
+---
 
 ## Cursor configuration
 
-* Setup Ngrok endpoint first pointing at the local machine.
-* Setup Cursor (Settings > Models)
-	* Add the model you have configured in Ollama qwen3.8:27b
-	* Disable all other Models
-	* Expand API Keys - OpenAI API Key
-		* Set API Key to ```Ollama```
-		* toggle Use Open AI API Key
-		* Override Base URL
-		* Use end point from ngrok and add ```/v1``` to the end aka https://example.com/v1
-	* Untoggle all other Models
+1. Start Basalt on Windows with `--host 0.0.0.0 --api-key ...`.
+2. Start the Pi stack (`./start.sh up`) and note the ngrok HTTPS URL.
+3. In Cursor → Settings → Models:
+   - Add model name `qwen4`
+   - OpenAI API Key: the same value as `BASALT_API_KEY`
+   - Override Base URL: `https://<ngrok-host>/v1`
+   - Disable other models you do not want to use
 
-## OpenWeb UI
+---
 
-* Access OpenWebUI
-```bash
-localhost:3000
+## Open WebUI
+
+Open WebUI talks to Basalt over the LAN (`OPENAI_API_BASE_URL=${BASALT_URL}/v1`). It does not go through ngrok. After Basalt is loaded, use model `qwen4` in the UI.
+
+---
+
+## Upgrading and maintenance
+
+**Basalt (Windows):**
+
+```powershell
+.\start.ps1 upgrade --latest
+# or pin in versions.json then serve/setup on each machine after git pull
+.\start.ps1 clean                 # .cache/
+.\start.ps1 clean --runtime       # .cache/ + .runtime/
+.\start.ps1 clean --include-models
 ```
 
-## Ollama configuration
+**Pi stack:** `./start.sh down` / `./start.sh up`, or `docker compose pull && ./start.sh up` to refresh images.
 
-* Max context size (Ollama defaults to 2k tokens)
-```bash
-/set parameter num_ctx 32768
-/save qwen2.5max
-```
+---
 
-* Start with Q4 model with flash attention, and test use case. If smooth go to Q2 or Q3, if problems go to Q8 or more.
+## Troubleshooting
+
+### Windows / Basalt
+
+- **Scripts disabled:** `powershell -ExecutionPolicy Bypass -File .\start.ps1 setup`, or `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Missing cuBLAS DLLs:** `.\start.ps1 setup --force`.
+- **Outdated driver:** update to R580+, then `.\start.ps1 doctor`.
+- **Out of VRAM (16 GB laptop):** prefer `laptop` / `stq-16gb`; try `--drafter mtp`; lower `max-context` or `kv-resident` (min `20480`); raise `vram-reserve-mib`.
+- **Commit charge / pin memory:** keep laptop profiles on `"ple-io": "direct"`, close heavy apps, or grow the page file.
+- **TDR during long prefills:** raise `TdrDelay` under `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers` and reboot.
+- **HF download interrupted:** re-run `.\start.ps1 download`. Set `HF_TOKEN` in gitignored `.env` (see `.env.example`); or set `$env:HF_TOKEN` for the current shell only.
+
+### Pi / compose / LAN
+
+- **Open WebUI cannot reach models:** confirm Basalt is listening on `0.0.0.0:8080`, `BASALT_URL` is correct from the Pi (`curl "$BASALT_URL/health"`), and `BASALT_API_KEY` matches `--api-key`.
+- **ngrok unhealthy / no public URL:** check `NGROK_AUTHTOKEN` and `./start.sh logs ngrok`.
+- **Switch laptop ↔ desktop:** update `BASALT_URL` in `.env`, ensure that machine is serving with the shared API key, then `./start.sh restart`.

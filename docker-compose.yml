@@ -23,9 +23,15 @@ services:
     hostname: ngrok
     environment:
       - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
+    volumes:
+      - ./policy.yaml:/etc/ngrok/policy.yaml:ro
     command:
       - "http"
       - "${BASALT_URL}"
+      - "--url"
+      - "${NGROK_URL}"
+      - "--traffic-policy-file"
+      - "/etc/ngrok/policy.yaml"
     restart: unless-stopped
 
 volumes:

@@ -1,0 +1,3 @@
+# No ngrok OAuth — OpenAI/Cursor clients only send a Bearer API key.
+# Auth is Basalt --api-key (same value as BASALT_API_KEY in .env / Cursor).
+on_http_request: []

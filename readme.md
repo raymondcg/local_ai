@@ -192,6 +192,7 @@ Edit values:
 ```env
 Openwebui_Port=3000
 NGROK_AUTHTOKEN=<your ngrok authtoken>
+NGROK_URL=https://professed-overfill-antsy.ngrok-free.dev
 BASALT_URL=http://192.168.1.50:8080
 BASALT_API_KEY=<shared secret you invent; must match Windows --api-key>
 HF_TOKEN=<huggingface token for Windows model downloads>
@@ -221,7 +222,7 @@ chmod +x start.sh
 ```
 
 - **Open WebUI:** `http://<pi-ip>:3000` (or `localhost:3000` on the Pi)
-- **ngrok:** tunnels `BASALT_URL` so Cursor can reach Qwen from outside the LAN. Find the public HTTPS URL in the [ngrok dashboard](https://dashboard.ngrok.com/) or `./start.sh logs ngrok`.
+- **ngrok:** publishes `NGROK_URL` → `BASALT_URL`. Auth is Basalt’s `--api-key` / `BASALT_API_KEY` (not ngrok OAuth). Free-plan browsers may see the ngrok interstitial once.
 
 ### Security baseline
 
@@ -234,11 +235,11 @@ chmod +x start.sh
 ## Cursor configuration
 
 1. Start Basalt on Windows with `--host 0.0.0.0 --api-key ...`.
-2. Start the Pi stack (`./start.sh up`) and note the ngrok HTTPS URL.
+2. Start the Pi stack (`./start.sh up`). Public URL is `NGROK_URL`.
 3. In Cursor → Settings → Models:
    - Add model name `qwen4`
    - OpenAI API Key: the same value as `BASALT_API_KEY`
-   - Override Base URL: `https://<ngrok-host>/v1`
+   - Override Base URL: `https://professed-overfill-antsy.ngrok-free.dev/v1`
    - Disable other models you do not want to use
 
 ---

@@ -34,9 +34,10 @@ compose() {
 
 require_env() {
   local missing=0
-  local basalt_url ngrok_token api_key
+  local basalt_url ngrok_token ngrok_url api_key
   basalt_url="$(env_get BASALT_URL)"
   ngrok_token="$(env_get NGROK_AUTHTOKEN)"
+  ngrok_url="$(env_get NGROK_URL)"
   api_key="$(env_get BASALT_API_KEY)"
 
   if [[ -z "$basalt_url" ]]; then
@@ -44,7 +45,11 @@ require_env() {
     missing=1
   fi
   if [[ -z "$ngrok_token" ]]; then
-    echo "error: NGROK_AUTHTOKEN is required" >&2
+    echo "error: NGROK_AUTHTOKEN is required (set it in .env; get it from https://dashboard.ngrok.com/get-started/your-authtoken )" >&2
+    missing=1
+  fi
+  if [[ -z "$ngrok_url" ]]; then
+    echo "error: NGROK_URL is required (reserved https URL from the ngrok dashboard)" >&2
     missing=1
   fi
   if [[ -z "$api_key" ]]; then
@@ -77,7 +82,8 @@ case "$cmd" in
     compose up -d
     port="$(env_get Openwebui_Port)"
     echo "Open WebUI: http://localhost:${port:-3000}"
-    echo "ngrok is tunneling $(env_get BASALT_URL) — check the ngrok dashboard or: ./start.sh logs ngrok"
+    echo "ngrok: $(env_get NGROK_URL) -> $(env_get BASALT_URL)"
+    echo "Auth: Basalt API key (Bearer). Logs: ./start.sh logs ngrok"
     ;;
   down|stop)
     compose down

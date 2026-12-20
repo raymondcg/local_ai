@@ -1,0 +1,24 @@
+{
+  "basalt_repo": "jesdga95/basalt",
+  "basalt_version": "v0.9.0",
+  "python_version": "3.12.10",
+  "python_nuget_url": "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg",
+  "cublas_spec": "nvidia-cublas>=13,<14",
+  "uv_release_url": "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip",
+  "packs": {
+    "nvfp4": {
+      "repo": "jesdga/Qwen4-35B-A3B-Basalt",
+      "filename": "Qwen4-35B-A3B-NVFP4.basalt",
+      "size_gb": 34.4,
+      "sha256": "09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0",
+      "description": "Official calibrated NVFP4 routed experts + int8 dense projections + IQ4_NL n-gram table (fits 32 GB VRAM)"
+    },
+    "stq-16gb": {
+      "repo": "florian862-art/Qwen4-35B-A3B-STQ-Basalt",
+      "filename": "Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
+      "size_gb": 26.6,
+      "sha256": null,
+      "description": "Community STQ-Trellis 3.0 bpw per-expert pack sized for 16 GB VRAM cards (single GPU only)"
+    }
+  }
+}

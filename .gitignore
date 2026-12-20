@@ -1,2 +1,15 @@
 # Application
 /.env
+
+# Downloaded tools, runtimes, caches, and model packs
+.tools/
+.runtime/
+.cache/
+models/
+*.basalt
+
+# Local per-machine overrides and temporary files
+local.env
+__pycache__/
+*.py[cod]
+*.log

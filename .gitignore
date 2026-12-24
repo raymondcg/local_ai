@@ -13,3 +13,6 @@ local.env
 __pycache__/
 *.py[cod]
 *.log
+
+# Generated canvas SDK/runtime
+canvases/node_modules/

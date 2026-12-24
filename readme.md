@@ -11,25 +11,6 @@ Switch which Windows machine is active by changing `BASALT_URL` in the Pi `.env`
 
 ---
 
-## TODO
-
-* Task 1 — Persist serve logs to a file
-	* Update E:\workspace\local_ai so every .\start.ps1 serve run writes operator logs to a file, not only the terminal.
-	* In run.py cmd_serve, tee Basalt stdout/stderr to a rotating log under a gitignored folder such as logs/serve-YYYYMMDD-HHMMSS.log, and keep a logs/serve-latest.log pointer or copy.
-	* Capture the same [server] lines now shown in the console, including s1 done request summaries (pp, tg, acc, dl, ttft, end). If Basalt only prints those when "request-lines": true, enable that in the profile configs.
-	* Also record the existing engine log path ([server] engine log: ...) in the launcher log so later analysis can join console summaries with ~/.cache/basalt/<id>/engine.log.
-	* Redact secrets: do not write --api-key values to the console or the log. Print api-key=on instead of the key.
-	* Keep foreground serve echoing to the terminal. Document the log path in readme.md.
-	* Verify by starting serve, sending one request, stopping, and confirming the request summary is in the log file with the API key absent.
-* Task 2 — Run the server in the background without an open terminal
-	* Add start/stop/status/logs commands so Basalt can keep serving after the PowerShell window closes.
-	* Add .\start.ps1 serve --detach (or serve-bg) that launches the same Basalt command detached on Windows, writes PID to .runtime/serve.pid, and redirects stdout/stderr to the Task 1 log file.
-	* Add .\start.ps1 serve-status, .\start.ps1 serve-stop, and .\start.ps1 serve-logs (follow the latest log). Status should check the PID and GET /health.
-	* Refuse a second start if the PID is alive and health is OK. If the PID is stale, clear it and start.
-	* Load BASALT_API_KEY from gitignored .env for LAN serve so the key does not need to be typed on the command line.
-	* Update readme.md: wait for loaded//health, then the terminal can be closed; stop with serve-stop. Keep foreground serve as the default.
-	* Verify: start detached, close the terminal, confirm /health and one chat completion still work, then stop cleanly and confirm the log file contains the request line.
-
 ## Architecture
 
 | Role | Where | How |

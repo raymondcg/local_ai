@@ -1,3 +1,16 @@
-# No ngrok OAuth — OpenAI/Cursor clients only send a Bearer API key.
-# Auth is Basalt --api-key (same value as BASALT_API_KEY in .env / Cursor).
-on_http_request: []
+# Template only. start.ps1 ngrok-up renders .runtime/ngrok-policy.yaml with BASALT_API_KEY.
+# Do not put the real key in this file.
+# Public tunnel: require Authorization Bearer (Cursor / Open WebUI). Hide local metrics/stats routes.
+on_http_request:
+  - expressions:
+      - req.url.path.startsWith('/metrics') || req.url.path.startsWith('/api/logs') || req.url.path == '/slots' || req.url.path == '/props' || req.url.path.startsWith('/api/state')
+    actions:
+      - type: deny
+        config:
+          status_code: 404
+  - expressions:
+      - "!hasReqHeader('Authorization') || getReqHeader('Authorization')[0] != 'Bearer ${BASALT_API_KEY}'"
+    actions:
+      - type: deny
+        config:
+          status_code: 401

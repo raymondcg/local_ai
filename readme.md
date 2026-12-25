@@ -161,7 +161,7 @@ Load `BASALT_API_KEY` from `.env` into the shell before the chat call. The serve
 .\start.ps1 ngrok-stop
 ```
 
-`ngrok-up` starts the Podman machine if needed, renders a gitignored traffic policy that requires `Authorization: Bearer <BASALT_API_KEY>`, hides `/metrics` on the public URL, and starts the Prometheus agent when `PROMETHEUS_REMOTE_WRITE_URL` is set.
+`ngrok-up` starts the Podman machine if needed, renders a gitignored traffic policy that requires `Authorization: Bearer <BASALT_API_KEY>`, hides `/metrics` on the public URL, and starts the Prometheus agent when `PROMETHEUS_REMOTE_WRITE_URL` is set. That scrape is the default GPU collector: while serve is loaded, Basalt `/metrics` includes GPU memory, utilization, temperature, and power (`basalt_gpu_*`), and the agent ships those series with the rest of the `basalt` job.
 
 Switch laptop ↔ desktop: `serve-stop` on the old host, then start Basalt and `ngrok-up` on the new host. Open WebUI keeps `NGROK_URL`. `ngrok-stop` still stops only the compose stack.
 
@@ -170,6 +170,7 @@ Switch laptop ↔ desktop: `serve-stop` on the old host, then start Basalt and `
 - Keep `NGROK_AUTHTOKEN` and `BASALT_API_KEY` only in gitignored `.env`.
 - ngrok denies requests without the Bearer token before they reach Basalt.
 - `/metrics` is scraped locally by the Prometheus agent (not published through ngrok).
+- GPU memory, utilization, temperature, and power are sampled on this Windows host and exported as `basalt_gpu_*` on `/metrics`.
 
 ---
 
@@ -200,3 +201,4 @@ Open WebUI runs in the local-ui project and uses `OPENAI_API_BASE_URL=${NGROK_UR
 - **ngrok 401:** send `Authorization: Bearer <BASALT_API_KEY>`
 - **ngrok cannot reach Basalt:** confirm serve is loaded and listening; Podman uses `host.docker.internal:8080`
 - **Prometheus agent has no `basalt_*` series:** confirm `PROMETHEUS_REMOTE_WRITE_URL` and that local-ui Prometheus accepts remote_write on `:9090`. From the Windows Podman agent use `host.docker.internal` or the monitor Pi LAN IP, not `127.0.0.1`.
+- **Grafana GPU panels are empty:** confirm serve is loaded, then check that local `/metrics` (Bearer `BASALT_API_KEY`) contains `basalt_gpu_utilization_ratio`, `basalt_gpu_temperature_celsius`, and `basalt_gpu_power_watts`.

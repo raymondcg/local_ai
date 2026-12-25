@@ -10,6 +10,7 @@ models/
 
 # Local per-machine overrides and temporary files
 local.env
+logs/
 __pycache__/
 *.py[cod]
 *.log

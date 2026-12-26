@@ -16,7 +16,7 @@ Profiles bind to `127.0.0.1` by default. When `BASALT_API_KEY` is set, serve als
 | Role | Where | How |
 | --- | --- | --- |
 | Inference (Qwen / Basalt) | Laptop or desktop (Windows + NVIDIA) | `.\start.ps1 serve` or `serve --detach` |
-| ngrok + Prometheus agent | Same Windows host (Podman) | `.\start.ps1 ngrok-up` |
+| ngrok + Prometheus agent | Same Windows host (Podman) | started by `serve` after the model loads; `ngrok-up` restarts the stack |
 | Open WebUI / Grafana | local-ui project | gateway `/chat/` and `/monitor/` |
 
 ---
@@ -63,7 +63,7 @@ Preview VRAM/RAM placement, then start locally:
 .\start.ps1 serve
 ```
 
-Wait until `/health` reports `"loaded": true`. Foreground serve: `Ctrl+C` to stop.
+Wait until `/health` reports `"loaded": true`. After the model is loaded, `serve` starts the ngrok / Prometheus agent compose stack. If that stack cannot start, `serve` prints why and keeps Basalt running locally. Foreground serve: `Ctrl+C` to stop Basalt and the compose stack.
 
 ### Background serve (close the terminal)
 
@@ -72,7 +72,7 @@ Wait until `/health` reports `"loaded": true`. Foreground serve: `Ctrl+C` to sto
 # alias: .\start.ps1 serve-bg
 ```
 
-Wait until the command prints that the model is loaded, then close the PowerShell window. Basalt keeps serving.
+Wait until the command prints that the model is loaded and the compose stack status, then close the PowerShell window. Basalt and the compose stack keep running.
 
 ```powershell
 .\start.ps1 serve-status
@@ -80,7 +80,7 @@ Wait until the command prints that the model is loaded, then close the PowerShel
 .\start.ps1 serve-stop
 ```
 
-`serve-stop` stops Basalt and the local-ai compose stack (`ngrok`, Prometheus agent). A second start is refused if the PID is alive and `/health` is OK. A stale PID is cleared and serve starts again.
+`serve` starts Basalt, then the compose stack once `/health` is loaded. `serve-stop` stops Basalt and the local-ai compose stack (`ngrok`, Prometheus agent). If Basalt is already running, a second `serve` starts the compose stack when it is down, or reports that it is already up. A stale PID is cleared and serve starts again. `serve-status` prints PID, `/health`, and compose container state.
 
 Every serve run writes `logs/serve-YYYYMMDD-HHMMSS.log` and refreshes `logs/serve-latest.log`. Request summaries (`[server] s1 done pp=...`) are included because profiles set `"request-lines": true`. The Basalt engine log path is recorded in the launcher log.
 
@@ -156,14 +156,16 @@ Load `BASALT_API_KEY` from `.env` into the shell before the chat call. The serve
 
 ```powershell
 .\start.ps1 serve --detach
-.\start.ps1 ngrok-up
 .\start.ps1 ngrok-status
+.\start.ps1 ngrok-up
 .\start.ps1 ngrok-stop
 ```
 
-`ngrok-up` starts the Podman machine if needed, renders a gitignored traffic policy that requires `Authorization: Bearer <BASALT_API_KEY>`, hides `/metrics` on the public URL, and starts the Prometheus agent when `PROMETHEUS_REMOTE_WRITE_URL` is set. That scrape is the default GPU collector: while serve is loaded, Basalt `/metrics` includes GPU memory, utilization, temperature, and power (`basalt_gpu_*`), and the agent ships those series with the rest of the `basalt` job.
+`serve` / `serve --detach` starts the compose stack after the model is loaded. `ngrok-up` does the same without restarting Basalt: it starts the Podman machine if needed, pulls `linux/amd64` images, renders a gitignored traffic policy that requires `Authorization: Bearer <BASALT_API_KEY>`, hides `/metrics` on the public URL, and starts the Prometheus agent when `PROMETHEUS_REMOTE_WRITE_URL` is set. Compose pins `platform: linux/amd64` because this stack runs on Windows x64. That scrape is the default GPU collector: while serve is loaded, Basalt `/metrics` includes GPU memory, utilization, temperature, and power (`basalt_gpu_*`), and the agent ships those series with the rest of the `basalt` job.
 
-Switch laptop ↔ desktop: `serve-stop` on the old host, then start Basalt and `ngrok-up` on the new host. Open WebUI keeps `NGROK_URL`. `ngrok-stop` still stops only the compose stack.
+If compose cannot start (missing `.env` values, Podman, or a container that exits), `serve` prints a notification and leaves Basalt running locally.
+
+Switch laptop ↔ desktop: `serve-stop` on the old host, then `serve` on the new host. Open WebUI keeps `NGROK_URL`. `ngrok-stop` still stops only the compose stack.
 
 ### Security baseline
 
@@ -176,7 +178,7 @@ Switch laptop ↔ desktop: `serve-stop` on the old host, then start Basalt and `
 
 ## Cursor configuration
 
-1. Start Basalt (`serve --detach`) and `ngrok-up`.
+1. Start Basalt with `serve --detach` (this also starts ngrok after the model loads).
 2. In Cursor → Settings → Models:
    - Add model name `qwen4`
    - OpenAI API Key: `BASALT_API_KEY`
@@ -198,6 +200,7 @@ Open WebUI runs in the local-ui project and uses `OPENAI_API_BASE_URL=${NGROK_UR
 - **Missing cuBLAS DLLs:** `.\start.ps1 setup --force`
 - **Out of VRAM (16 GB laptop):** prefer `laptop` / `stq-16gb`
 - **Detached serve died:** `.\start.ps1 serve-logs` and `logs/serve-latest.log`. `serve-stop` still tears down leftover ngrok / Prometheus agent containers.
+- **Compose stack did not start with serve:** read the `[serve] compose stack...` lines. Common causes are missing `NGROK_AUTHTOKEN` / `NGROK_URL` / `BASALT_API_KEY`, Podman not installed, or a container that exits immediately. Then run `.\start.ps1 ngrok-status`.
 - **ngrok 401:** send `Authorization: Bearer <BASALT_API_KEY>`
 - **ngrok cannot reach Basalt:** confirm serve is loaded and listening; Podman uses `host.docker.internal:8080`
 - **Prometheus agent has no `basalt_*` series:** confirm `PROMETHEUS_REMOTE_WRITE_URL` and that local-ui Prometheus accepts remote_write on `:9090`. From the Windows Podman agent use `host.docker.internal` or the monitor Pi LAN IP, not `127.0.0.1`.

@@ -11,6 +11,11 @@ models/
 # Local per-machine overrides and temporary files
 local.env
 logs/
+
+# Basalt lifetime request/token counters, rewritten while serving
+**/*.totals.json
+**/*.totals.*.json
+**/*.totals.prev.json
 __pycache__/
 *.py[cod]
 *.log

@@ -27,9 +27,9 @@ Self-contained, zero-install Windows x64 setup. Only the thin launcher scripts a
 
 ### Tracked vs downloaded
 
-**Tracked:** `.gitignore`, `versions.json`, `start.ps1`, `run.py`, `configs/*.json`, `docker-compose.yml`, `policy.yaml`, `.env.example`, this README.
+**Tracked:** `.gitignore`, `versions.json`, `start.ps1`, `run.py`, `configs/*.json` profile configs, `docker-compose.yml`, `policy.yaml`, `.env.example`, this README.
 
-**Downloaded / generated (gitignored):** `.tools/`, `.runtime/`, `.cache/`, `models/`, `logs/`, `local.env`, `.env`.
+**Downloaded / generated (gitignored):** `.tools/`, `.runtime/`, `.cache/`, `models/`, `logs/`, `local.env`, `.env`, and Basalt usage counters (`configs/*.totals.json`).
 
 Copy `.env.example` → `.env` and set secrets: `HF_TOKEN`, `NGROK_AUTHTOKEN`, and `BASALT_API_KEY` (a shared secret **you invent**). Optional per-machine overrides (e.g. `BASALT_PROFILE`) can go in gitignored `local.env`.
 

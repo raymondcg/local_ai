@@ -2,6 +2,7 @@
 services:
   ngrok:
     image: ngrok/ngrok:latest
+    platform: linux/amd64
     hostname: ngrok
     container_name: local-ai-ngrok
     environment:
@@ -21,6 +22,7 @@ services:
 
   prometheus-agent:
     image: prom/prometheus:v2.55.1
+    platform: linux/amd64
     hostname: prometheus-agent
     container_name: local-ai-prometheus-agent
     extra_hosts:

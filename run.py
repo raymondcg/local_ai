@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +37,12 @@ SERVE_PID_FILE = RUNTIME_DIR / "serve.pid"
 API_KEY_FILE = RUNTIME_DIR / "basalt.api-key"
 SERVE_LATEST_LOG = LOGS_DIR / "serve-latest.log"
 ENGINE_LOG_PREFIX = "[server] engine log:"
+SKIP_COMPOSE_ENV = "LOCAL_AI_SKIP_COMPOSE"
+NGROK_CONTAINER = "local-ai-ngrok"
+PROM_CONTAINER = "local-ai-prometheus-agent"
+COMPOSE_LOAD_TIMEOUT_SEC = 600
+COMPOSE_PLATFORM = "linux/amd64"
+COMPOSE_ARCH = "amd64"
 
 DESKTOP_VRAM_THRESHOLD_MIB = 24576
 REQUIRED_CUBLAS_DLLS = ("cublas64_13.dll", "cublasLt64_13.dll")
@@ -846,7 +853,12 @@ def cmd_serve(args: argparse.Namespace, extra_args: list[str], versions: dict[st
     if not args.plan:
         blocked = existing_serve_blocks_start(probe_host, port)
         if blocked:
-            sys.exit(f"Error: {blocked}")
+            if health_loaded(probe_host, port):
+                print(f"[serve] {blocked}")
+                sys.exit(0 if notify_compose_if_serve_already_up() == 0 else 1)
+            print(f"Error: {blocked}", file=sys.stderr)
+            notify_compose_if_serve_already_up()
+            sys.exit(1)
 
     exe = basalt_exe_path()
     cmd = [str(exe), "serve", "--config", str(cfg_path)]
@@ -888,6 +900,16 @@ def cmd_serve(args: argparse.Namespace, extra_args: list[str], versions: dict[st
                 logger.emit(f"[serve] failed to start Basalt: {exc}")
             return 1
 
+        compose_stop = threading.Event()
+        compose_thread: threading.Thread | None = None
+        if not args.plan and os.environ.get(SKIP_COMPOSE_ENV, "").strip() != "1":
+            compose_thread = threading.Thread(
+                target=start_compose_when_loaded,
+                args=(probe_host, port, compose_stop),
+                daemon=True,
+            )
+            compose_thread.start()
+
         try:
             assert proc.stdout is not None
             for line in proc.stdout:
@@ -897,9 +919,13 @@ def cmd_serve(args: argparse.Namespace, extra_args: list[str], versions: dict[st
             stop_pid_tree(proc.pid)
             return 130
         finally:
+            compose_stop.set()
             if proc.poll() is None:
                 stop_pid_tree(proc.pid)
+            if compose_thread is not None:
+                compose_thread.join(timeout=120)
             if not args.plan:
+                stop_local_ai_compose()
                 clear_serve_pid()
     finally:
         logger.close()
@@ -912,7 +938,12 @@ def cmd_serve_detach(args: argparse.Namespace, extra_args: list[str]) -> int:
     probe_host, port = resolve_listen(data, cleaned_extra)
     blocked = existing_serve_blocks_start(probe_host, port)
     if blocked:
-        sys.exit(f"Error: {blocked}")
+        if health_loaded(probe_host, port):
+            print(f"[serve] {blocked}")
+            sys.exit(0 if notify_compose_if_serve_already_up() == 0 else 1)
+        print(f"Error: {blocked}", file=sys.stderr)
+        notify_compose_if_serve_already_up()
+        sys.exit(1)
 
     child_argv = [find_python(), "-u", str(ROOT / "run.py"), "serve"]
     if args.profile:
@@ -927,6 +958,8 @@ def cmd_serve_detach(args: argparse.Namespace, extra_args: list[str]) -> int:
         child_argv.extend(forwarded)
 
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    child_env = os.environ.copy()
+    child_env[SKIP_COMPOSE_ENV] = "1"
     creationflags = 0
     popen_kwargs: dict[str, Any] = {
         "cwd": str(ROOT),
@@ -934,6 +967,7 @@ def cmd_serve_detach(args: argparse.Namespace, extra_args: list[str]) -> int:
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
+        "env": child_env,
     }
     if os.name == "nt":
         creationflags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_GROUP | NO_WINDOW
@@ -955,9 +989,12 @@ def cmd_serve_detach(args: argparse.Namespace, extra_args: list[str]) -> int:
             print(f"[serve] loaded at http://{probe_host}:{port}/health")
             print("[serve] you can close this terminal. Stop with .\\start.ps1 serve-stop")
             print("[serve] logs: .\\start.ps1 serve-logs")
+            start_compose_for_serve()
             return 0
         time.sleep(1)
     print("[serve] timed out waiting for loaded /health. Process is still running; check serve-status / serve-logs.")
+    print("[serve] compose stack was not started because the model is not loaded yet.")
+    print("[serve] after /health reports loaded=true, run .\\start.ps1 ngrok-up")
     return 1
 
 
@@ -977,8 +1014,12 @@ def cmd_serve_status(_args: argparse.Namespace) -> int:
         print(f"health:  status={health.get('status')} loaded={health.get('loaded')}")
     else:
         print("health:  unreachable")
+    print(f"compose: {describe_compose_stack()}")
     print(f"log:     {SERVE_LATEST_LOG if SERVE_LATEST_LOG.is_file() else '(none)'}")
-    return 0 if alive and health and health.get("loaded") else 1
+    basalt_ok = bool(alive and health and health.get("loaded"))
+    if basalt_ok and not compose_stack_ready():
+        print("[serve] compose stack is not running. Start it with .\\start.ps1 serve or .\\start.ps1 ngrok-up.")
+    return 0 if basalt_ok else 1
 
 
 def cmd_serve_stop(_args: argparse.Namespace) -> int:
@@ -1211,7 +1252,120 @@ def compose_cmd(podman: str, *args: str) -> list[str]:
     return [podman, "compose", "-f", str(COMPOSE_FILE), *args]
 
 
-def cmd_ngrok_up(_args: argparse.Namespace) -> int:
+def compose_env_missing() -> list[str]:
+    return [
+        name
+        for name in ("NGROK_AUTHTOKEN", "NGROK_URL", "BASALT_API_KEY")
+        if not (os.environ.get(name) or "").strip()
+    ]
+
+
+def prometheus_agent_requested() -> bool:
+    return bool(os.environ.get("PROMETHEUS_REMOTE_WRITE_URL", "").strip())
+
+
+def image_architecture(podman: str, image: str) -> str | None:
+    for candidate in (image, f"docker.io/{image}" if not image.startswith("docker.io/") else image):
+        try:
+            arch = subprocess.check_output(
+                [podman, "image", "inspect", candidate, "--format", "{{.Architecture}}"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        if arch:
+            return arch
+    return None
+
+
+def ensure_amd64_image(podman: str, image: str, container: str, prefix: str) -> None:
+    current = image_architecture(podman, image)
+    if current == COMPOSE_ARCH:
+        return
+    if current:
+        print(f"{prefix} {image} is {current}; pulling {COMPOSE_PLATFORM} for this Windows host...")
+    else:
+        print(f"{prefix} pulling {image} for {COMPOSE_PLATFORM}...")
+    rc = subprocess.call([podman, "pull", f"--platform={COMPOSE_PLATFORM}", image])
+    if rc != 0:
+        print(f"{prefix} warning: failed to pull {image} for {COMPOSE_PLATFORM} ({rc})")
+        return
+    subprocess.call(
+        [podman, "rm", "-f", container],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def container_running(podman: str, name: str) -> bool:
+    try:
+        state = subprocess.check_output(
+            [podman, "inspect", name, "--format", "{{.State.Running}}"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip().lower()
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return state == "true"
+
+
+def container_log_tail(podman: str, name: str, lines: int = 8) -> str:
+    try:
+        out = subprocess.check_output(
+            [podman, "logs", "--tail", str(lines), name],
+            text=True,
+            stderr=subprocess.STDOUT,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return str(exc)
+    return out.strip()
+
+
+def expected_compose_containers() -> list[str]:
+    names = [NGROK_CONTAINER]
+    if prometheus_agent_requested():
+        names.append(PROM_CONTAINER)
+    return names
+
+
+def describe_compose_stack() -> str:
+    podman = shutil.which("podman")
+    if not podman:
+        return "podman not found"
+    if os.name == "nt" and not podman_machine_running(podman):
+        return "down (Podman machine is not running)"
+    parts: list[str] = []
+    for name in expected_compose_containers():
+        parts.append(f"{name}={'up' if container_running(podman, name) else 'down'}")
+    return ", ".join(parts) if parts else "down"
+
+
+def compose_stack_ready() -> bool:
+    podman = shutil.which("podman")
+    if not podman:
+        return False
+    if os.name == "nt" and not podman_machine_running(podman):
+        return False
+    return all(container_running(podman, name) for name in expected_compose_containers())
+
+
+def verify_compose_services(podman: str, prefix: str) -> int:
+    time.sleep(2)
+    failed = False
+    for name in expected_compose_containers():
+        if container_running(podman, name):
+            print(f"{prefix} {name} is running")
+            continue
+        failed = True
+        print(f"{prefix} {name} is not running")
+        tail = container_log_tail(podman, name)
+        if tail:
+            print(tail)
+    return 1 if failed else 0
+
+
+def bring_up_local_ai_compose(*, prefix: str, warn_if_unloaded: bool) -> int:
     token = require_env("NGROK_AUTHTOKEN")
     url = require_env("NGROK_URL")
     api_key = require_env("BASALT_API_KEY")
@@ -1224,23 +1378,76 @@ def cmd_ngrok_up(_args: argparse.Namespace) -> int:
         render_prometheus_agent(remote, port)
         services.append("prometheus-agent")
     else:
-        print("[ngrok] PROMETHEUS_REMOTE_WRITE_URL is blank; starting ngrok only.")
+        print(f"{prefix} PROMETHEUS_REMOTE_WRITE_URL is blank; starting ngrok only.")
     os.environ["NGROK_AUTHTOKEN"] = token
     os.environ["NGROK_URL"] = url
     podman = ensure_podman()
+    ensure_amd64_image(podman, "ngrok/ngrok:latest", NGROK_CONTAINER, prefix)
+    if remote:
+        ensure_amd64_image(podman, "prom/prometheus:v2.55.1", PROM_CONTAINER, prefix)
     health = fetch_health("127.0.0.1", port)
-    if not health or not health.get("loaded"):
-        print("[ngrok] warning: Basalt /health is not loaded yet. Start serve first.")
+    if warn_if_unloaded and (not health or not health.get("loaded")):
+        print(f"{prefix} warning: Basalt /health is not loaded yet. Start serve first.")
     cmd = compose_cmd(podman, "up", "-d", *services)
-    print("[ngrok] " + " ".join(cmd))
+    print(f"{prefix} " + " ".join(cmd))
     rc = subprocess.call(cmd, cwd=ROOT)
     if rc != 0:
         return rc
-    print(f"[ngrok] public URL: {url}")
-    print("[ngrok] auth: Authorization Bearer (BASALT_API_KEY). Unauthenticated requests get 401.")
+    print(f"{prefix} public URL: {url}")
+    print(f"{prefix} auth: Authorization Bearer (BASALT_API_KEY). Unauthenticated requests get 401.")
     if remote:
-        print(f"[ngrok] Prometheus agent remote_write -> {remote}")
-    return 0
+        print(f"{prefix} Prometheus agent remote_write -> {remote}")
+    return verify_compose_services(podman, prefix)
+
+
+def start_compose_for_serve() -> int:
+    missing = compose_env_missing()
+    if missing:
+        print("[serve] compose stack was not started: missing " + ", ".join(missing) + " in gitignored .env.")
+        print("[serve] Basalt is serving locally. Set those values, then run .\\start.ps1 ngrok-up.")
+        return 1
+    if not shutil.which("podman"):
+        print("[serve] compose stack was not started: podman was not found on PATH.")
+        print("[serve] Install Podman Desktop, then run .\\start.ps1 ngrok-up.")
+        return 1
+    print("[serve] starting compose stack (ngrok, Prometheus agent)...")
+    try:
+        rc = bring_up_local_ai_compose(prefix="[serve]", warn_if_unloaded=False)
+    except SystemExit as exc:
+        print(f"[serve] compose stack was not started: {exc}")
+        print("[serve] Basalt is serving locally. Fix Podman / .env, then run .\\start.ps1 ngrok-up.")
+        return 1
+    if rc != 0:
+        print("[serve] compose stack did not start cleanly. Basalt is still serving locally.")
+        print("[serve] check .\\start.ps1 ngrok-status and retry .\\start.ps1 ngrok-up.")
+    return rc
+
+
+def start_compose_when_loaded(host: str, port: int, stop_event: threading.Event) -> None:
+    deadline = time.time() + COMPOSE_LOAD_TIMEOUT_SEC
+    while time.time() < deadline and not stop_event.is_set():
+        if health_loaded(host, port):
+            if not stop_event.is_set():
+                start_compose_for_serve()
+            return
+        stop_event.wait(1)
+    if not stop_event.is_set():
+        print("[serve] compose stack was not started: Basalt /health did not report loaded=true in time.")
+        print("[serve] after the model loads, run .\\start.ps1 ngrok-up")
+
+
+def notify_compose_if_serve_already_up() -> int:
+    status = describe_compose_stack()
+    if compose_stack_ready():
+        print(f"[serve] compose stack is already running ({status}).")
+        return 0
+    print(f"[serve] compose stack is not running ({status}).")
+    print("[serve] starting it now because Basalt is already serving...")
+    return start_compose_for_serve()
+
+
+def cmd_ngrok_up(_args: argparse.Namespace) -> int:
+    return bring_up_local_ai_compose(prefix="[ngrok]", warn_if_unloaded=True)
 
 
 def podman_machine_running(podman: str) -> bool:
@@ -1305,14 +1512,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--force", action="store_true", help="Force re-download even if the file exists.")
     p_dl.add_argument("--verify", action="store_true", help="Verify SHA-256 after download (if pinned).")
 
-    p_serve = sub.add_parser("serve", help="Start basalt serve for the selected (or auto-detected) profile.")
+    p_serve = sub.add_parser(
+        "serve",
+        help="Start Basalt and, after the model is loaded, the ngrok / Prometheus agent compose stack.",
+    )
     p_serve.add_argument("--profile", help="Profile name from configs/ (default: BASALT_PROFILE or auto).")
     p_serve.add_argument("--plan", action="store_true", help="Print Basalt's --gpu-plan and exit without loading.")
     p_serve.add_argument("--no-download", action="store_true", help="Fail instead of downloading a missing model.")
     p_serve.add_argument("--detach", action="store_true", help="Start Basalt in the background and return after /health is loaded.")
 
     sub.add_parser("serve-bg", help="Alias for serve --detach.")
-    sub.add_parser("serve-status", help="Show detached serve PID and GET /health.")
+    sub.add_parser("serve-status", help="Show serve PID, GET /health, and compose stack status.")
     sub.add_parser("serve-stop", help="Stop Basalt serve and the local-ai ngrok / Prometheus agent compose stack.")
     sub.add_parser("serve-logs", help="Follow logs/serve-latest.log.")
 
